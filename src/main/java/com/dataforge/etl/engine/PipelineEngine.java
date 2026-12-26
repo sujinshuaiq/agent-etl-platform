@@ -24,9 +24,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -73,6 +77,9 @@ public class PipelineEngine {
 
     @Value("${dataforge.simulation.max-node-duration-ms:3000}")
     private long maxNodeDurationMs;
+
+    @Value("${dataforge.simulation.inject-failures:true}")
+    private boolean injectFailures = true;
 
     @Value("${dataforge.engine.node-timeout-seconds:300}")
     private long nodeTimeoutSeconds;
@@ -129,13 +136,26 @@ public class PipelineEngine {
         run.setStatus(RunStatus.PENDING);
         run.setTriggerType(triggerType);
         run.setProgress(0);
-        run = runRepository.save(run);
-        cancelFlags.put(run.getId(), new AtomicBoolean(false));
+        PipelineRun saved = runRepository.save(run);
+        // 调度事务提交前，其他线程无法读取新记录。回滚时也不应发布事件或占用执行槽。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatch(saved);
+                }
+            });
+        } else {
+            dispatch(saved);
+        }
+        return saved.getId();
+    }
+
+    private void dispatch(PipelineRun run) {
         Long runId = run.getId();
-        log.info("触发管道运行: pipeline={}, runId={}, triggerType={}", pipeline.getName(), runId, triggerType);
-        pipelineExecutor.submit(() -> executeSafely(runId));
+        log.info("触发管道运行: pipelineId={}, runId={}, triggerType={}", run.getPipelineId(), runId, run.getTriggerType());
         publishRun(run);
-        return runId;
+        pipelineExecutor.submit(() -> executeSafely(runId));
     }
 
     /**
@@ -597,7 +617,7 @@ public class PipelineEngine {
      * 用于演示重试 / 失败策略 / 告警链路(编排节点不注入)。
      */
     private void injectDeterministicFailure(Long runId, PipelineNode node) {
-        if (node.getAgentType() == AgentType.ORCHESTRATOR || node.getId() == null) {
+        if (!injectFailures || node.getAgentType() == AgentType.ORCHESTRATOR || node.getId() == null) {
             return;
         }
         if ((runId * 31 + node.getId()) % 29 == 0) {
@@ -628,10 +648,20 @@ public class PipelineEngine {
     /** 写一条运行日志:落库 + SSE 广播 */
     private void writeLog(Long runId, Long nodeRunId, LogLevel level, String message) {
         try {
-            RunLog runLog = runLogRepository.save(new RunLog(runId, nodeRunId, level, message));
+            RunLog runLog;
+            try {
+                runLog = runLogRepository.save(new RunLog(runId, nodeRunId, level, message));
+            } catch (DataIntegrityViolationException conflict) {
+                // 并发写日志遇到自增主键冲突时，只重试该条插入一次，不重放节点。
+                if (!(conflict.getMostSpecificCause() instanceof SQLException sql)
+                        || !"23505".equals(sql.getSQLState())) {
+                    throw conflict;
+                }
+                runLog = runLogRepository.save(new RunLog(runId, nodeRunId, level, message));
+            }
             eventPublisher.publish("LOG", runLog);
         } catch (Exception e) {
-            log.warn("写运行日志失败: runId={}, message={}", runId, e.getMessage());
+            log.warn("写运行日志失败: runId={}, nodeRunId={}, type={}", runId, nodeRunId, e.getClass().getSimpleName());
         }
     }
 
