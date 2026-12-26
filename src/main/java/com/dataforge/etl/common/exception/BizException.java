@@ -6,6 +6,8 @@ package com.dataforge.etl.common.exception;
  */
 public class BizException extends RuntimeException {
 
+    private static final long serialVersionUID = 1131322018896743634L;
+
     private final int code;
 
     public BizException(String message) {
