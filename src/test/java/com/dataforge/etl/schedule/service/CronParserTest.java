@@ -2,6 +2,8 @@ package com.dataforge.etl.schedule.service;
 
 import com.dataforge.etl.common.exception.BizException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -70,6 +72,35 @@ class CronParserTest {
         LocalDateTime base = LocalDateTime.of(2025, 6, 1, 8, 0, 0);
         assertEquals(LocalDateTime.of(2025, 6, 1, 9, 0, 0),
                 cronParser.nextFireTime("0 0 9-18 * * *", base));
+    }
+
+    @Test
+    void 区间步进_从起点计步且不超过终点() {
+        String expr = "0 0 9-18/3 * * *";
+        LocalDateTime start = LocalDateTime.of(2025, 6, 1, 9, 0);
+        assertEquals(start.plusHours(3), cronParser.nextFireTime(expr, start));
+        assertEquals(start.plusHours(9), cronParser.nextFireTime(expr, start.plusHours(8)));
+        assertEquals(start.plusDays(1), cronParser.nextFireTime(expr, start.plusHours(9)));
+    }
+
+    @Test
+    void 数字步进_列表合并并在下一分钟重新计步() {
+        String expr = "1,5/20 * * * * *";
+        LocalDateTime start = LocalDateTime.of(2025, 6, 1, 12, 0, 5);
+        assertEquals(start.plusSeconds(20), cronParser.nextFireTime(expr, start));
+        assertEquals(start.plusMinutes(1).withSecond(1), cronParser.nextFireTime(expr, start.withSecond(45)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "60/5 * * * * *", "1,60/5 * * * * *", "0 0 0 0/2 * *",
+            "0 0 9-24/3 * * *", "0 0 18-9/3 * * *", "*/0 * * * * *",
+            "1, * * * * *", ", * * * * *", "*/5/ * * * * *", "1-5- * * * * *"
+    })
+    void 非法字段_校验与触发计算均拒绝(String expr) {
+        assertFalse(cronParser.isValid(expr));
+        assertThrows(BizException.class, () -> cronParser.validate(expr));
+        assertThrows(BizException.class, () -> cronParser.nextFireTime(expr, LocalDateTime.of(2025, 6, 1, 0, 0)));
     }
 
     @Test

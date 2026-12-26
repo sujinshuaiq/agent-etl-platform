@@ -14,6 +14,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -102,8 +103,10 @@ public class LlmClient {
      * 便捷方法:取第一条 choice 的文本内容。
      */
     public String chat(List<Map<String, String>> messages, ArrayNode tools) {
-        JsonNode resp = chatForCompletion(
-                messages.stream().map(m -> (Map<String, Object>) (Map<?, ?>) m).toList(), tools);
+        List<Map<String, Object>> payload = messages.stream()
+                .<Map<String, Object>>map(LinkedHashMap::new)
+                .toList();
+        JsonNode resp = chatForCompletion(payload, tools);
         if (resp == null) {
             return null;
         }

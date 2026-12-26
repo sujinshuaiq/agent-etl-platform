@@ -286,7 +286,7 @@ public class PipelineEngine {
                     .toList();
             try {
                 long timeout = Math.max(60, nodeTimeoutSeconds) * Math.max(1, pipeline.getRetryCount() + 1);
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).get(timeout, TimeUnit.SECONDS);
+                CompletableFuture.allOf(futures.toArray(CompletableFuture<?>[]::new)).get(timeout, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
                 fatal = true;
                 fatalError = "节点执行超时(>" + nodeTimeoutSeconds + "s)";
