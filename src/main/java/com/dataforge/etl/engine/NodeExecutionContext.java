@@ -119,6 +119,8 @@ public class NodeExecutionContext {
 
     /** 节点被取消时抛出的异常(不触发重试) */
     public static class CancelledException extends RuntimeException {
+        private static final long serialVersionUID = 1539159389354878812L;
+
         public CancelledException(String message) {
             super(message);
         }
