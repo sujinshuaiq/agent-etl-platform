@@ -132,48 +132,45 @@ public class CronParser {
             }
             return values;
         }
-        for (String part : field.split(",")) {
+        for (String part : field.split(",", -1)) {
             part = part.trim();
             if (part.isEmpty()) {
                 throw BizException.badRequest("cron " + label + "字段含空项: " + field);
             }
-            if (part.contains("/")) {
-                // 步进: "*/n"、"a/n"、"a-b/n"
-                String[] seg = part.split("/");
-                if (seg.length != 2) {
-                    throw BizException.badRequest("cron " + label + "字段步进格式错误: " + part);
-                }
-                int step = parseInt(seg[1], label);
-                if (step <= 0) {
-                    throw BizException.badRequest("cron " + label + "字段步长必须为正数: " + part);
-                }
-                int from = seg[0].equals("*") ? min : parseInt(seg[0], label);
-                int to = seg[0].contains("-") ? parseInt(seg[0].split("-")[1], label) : max;
-                if (seg[0].contains("-")) {
-                    from = parseInt(seg[0].split("-")[0], label);
-                }
-                for (int i = from; i <= Math.min(to, max); i += step) {
-                    values.add(i);
-                }
-            } else if (part.contains("-")) {
-                // 区间: "a-b"
-                String[] seg = part.split("-");
-                if (seg.length != 2) {
+            String[] segments = part.split("/", -1);
+            if (segments.length > 2) {
+                throw BizException.badRequest("cron " + label + "字段步进格式错误: " + part);
+            }
+            boolean stepped = segments.length == 2;
+            int step = stepped ? parseInt(segments[1], label) : 1;
+            if (step <= 0) {
+                throw BizException.badRequest("cron " + label + "字段步长必须为正数: " + part);
+            }
+
+            int from;
+            int to;
+            if (stepped && segments[0].equals("*")) {
+                from = min;
+                to = max;
+            } else if (segments[0].contains("-")) {
+                String[] bounds = segments[0].split("-", -1);
+                if (bounds.length != 2) {
                     throw BizException.badRequest("cron " + label + "字段区间格式错误: " + part);
                 }
-                int from = parseInt(seg[0], label);
-                int to = parseInt(seg[1], label);
-                if (from > to) {
-                    throw BizException.badRequest("cron " + label + "字段区间起点大于终点: " + part);
-                }
-                for (int i = from; i <= to; i++) {
-                    checkRange(i, min, max, label);
-                    values.add(i);
-                }
+                from = parseInt(bounds[0], label);
+                to = parseInt(bounds[1], label);
             } else {
-                int v = parseInt(part, label);
-                checkRange(v, min, max, label);
-                values.add(v);
+                from = parseInt(segments[0], label);
+                to = stepped ? max : from;
+            }
+            checkRange(from, min, max, label);
+            checkRange(to, min, max, label);
+            if (from > to) {
+                throw BizException.badRequest("cron " + label + "字段区间起点大于终点: " + part);
+            }
+            // 大步长与非零起点相加时避免 int 溢出。
+            for (long i = from; i <= to; i += step) {
+                values.add((int) i);
             }
         }
         return values;
