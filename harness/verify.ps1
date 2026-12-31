@@ -29,11 +29,30 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $env:JDK_JAVAC_OPTIONS = $null
 
 Write-Host '=== Test ==='
+$testStarted = [DateTime]::UtcNow
 mvn @options '-DfailIfNoTests=true' test
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if (-not (Test-Path 'target/surefire-reports/TEST-*.xml')) {
-    throw '未生成 Surefire 测试报告。'
+# 只统计本次 Maven 生成的报告。跳过用例时 Maven 也可能返回 0。
+$executed = 0
+foreach ($report in Get-ChildItem -Path 'target/surefire-reports' -File -Filter 'TEST-*.xml') {
+    if ($report.LastWriteTimeUtc -lt $testStarted) { continue }
+    $xml = [System.Xml.XmlDocument]::new()
+    $xml.XmlResolver = $null
+    $xml.Load($report.FullName)
+    $suite = $xml.DocumentElement
+    foreach ($field in 'tests', 'failures', 'errors', 'skipped') {
+        $value = $suite.GetAttribute($field)
+        if ($suite.LocalName -ne 'testsuite' -or $value -notmatch '^[0-9]+$') {
+            throw "$($report.Name) 无有效 $field 计数，请核对本轮 Surefire 报告"
+        }
+        if ($field -eq 'tests') { $executed += [int]$value }
+        elseif ([int]$value -ne 0) {
+            throw "$($report.Name) $field 预期 0，实际 $value。检查该套件并重跑 pwsh -NoProfile -File ./harness/verify.ps1"
+        }
+    }
 }
+if ($executed -eq 0) { throw '本轮 Surefire 测试数为 0 或未生成新报告，请检查测试发现与跳过配置' }
+Write-Host "Surefire 通过 $executed 项，无失败、错误或跳过"
 
 Write-Host '=== Build ==='
 mvn @options '-DskipTests' package
